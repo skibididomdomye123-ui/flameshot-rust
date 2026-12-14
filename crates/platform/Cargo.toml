@@ -1,0 +1,21 @@
+[package]
+name = "flameshot-platform"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+description = "OS integration: clipboard, tray, autostart and notifications behind traits"
+
+[dependencies]
+flameshot-core = { path = "../core" }
+flameshot-pixels = { path = "../pixels" }
+arboard = { version = "3", features = ["image-data"] }
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+tray-icon = "0.28"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"
+
+[lints]
+workspace = true

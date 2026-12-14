@@ -1,0 +1,53 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/pixels", "crates/capture", "crates/platform", "crates/gui"]
+
+[workspace.package]
+edition = "2021"
+license = "GPL-3.0-or-later"
+version = "15.0.0-beta.1"
+rust-version = "1.74"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+# Graphics/geometry code casts between pixel types and dimensions that are
+# clamped or derived from image sizes at runtime; the pedantic cast lints
+# would force noisy try_from chains with no safety gain (values are
+# bounded by clamps and exercised by tests).
+cast_possible_truncation = "allow"
+cast_possible_wrap = "allow"
+cast_sign_loss = "allow"
+cast_precision_loss = "allow"
+# Error behaviour is documented on the error types themselves; requiring a
+# boilerplate "# Errors" section on every Result-returning helper adds no
+# information in this codebase.
+missing_errors_doc = "allow"
+# String building happens on cold paths (CLI help text, INI serialisation)
+# where format! allocation is irrelevant.
+format_push_string = "allow"
+# Configuration/editor structs legitimately carry many boolean settings.
+struct_excessive_bools = "allow"
+
+[package]
+name = "flameshot"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+description = "Powerful yet simple to use screenshot software (Rust edition)"
+
+[dependencies]
+flameshot-core = { path = "crates/core" }
+flameshot-pixels = { path = "crates/pixels" }
+flameshot-capture = { path = "crates/capture" }
+flameshot-platform = { path = "crates/platform" }
+flameshot-gui = { path = "crates/gui" }
+
+[[bin]]
+name = "flameshot"
+path = "src/main.rs"
+
+[[bin]]
+name = "flameshot-cli"
+path = "src/bin/flameshot-cli.rs"

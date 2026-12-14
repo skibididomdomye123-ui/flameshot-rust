@@ -1,0 +1,10 @@
+[package]
+name = "flameshot-core"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+description = "Core types, configuration and CLI semantics migrated from Flameshot (C++/Qt)"
+
+[lints]
+workspace = true
