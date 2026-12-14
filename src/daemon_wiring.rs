@@ -8,7 +8,13 @@ use crate::export::{apply_export, AppLogger, ClipboardHolder, ExtraTasks};
 use flameshot_capture::system_capture;
 use flameshot_core::{CaptureMode, CaptureRequest, Config};
 use flameshot_gui::{run_daemon, DaemonHooks, LauncherAppEntry};
-use flameshot_platform::{system_tray, Autostart, PlatformAutostart};
+use flameshot_platform::{
+    acquire_instance, check_latest_release, is_newer_version, start_hotkeys, system_tray,
+    Autostart, PlatformAutostart,
+};
+
+/// GitHub repo queried by the update checker.
+const RELEASE_REPO: &str = "skibididomdomye123-ui/flameshot-rust";
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -26,6 +32,14 @@ impl Shared {
 
 /// Run the daemon until Quit from the tray menu. Returns a process exit code.
 pub fn run_daemon_mode() -> i32 {
+    // Single daemon instance (original KDSingleApplication primary).
+    let _instance_guard = match acquire_instance("daemon") {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("flameshot: {e}");
+            return 0;
+        }
+    };
     let (config, load_error) = config_paths::load_config_status();
     if let Some(e) = &load_error {
         eprintln!("flameshot: warning: {e} (using defaults)");
@@ -50,6 +64,32 @@ pub fn run_daemon_mode() -> i32 {
             }
         }
     };
+
+    // Global hotkeys on this (main) thread, before the GUI event loop:
+    // forced PrintScreen on Windows plus the configured shortcut.
+    let hotkeys = match start_hotkeys(&config) {
+        Ok(h) => Some(h),
+        Err(e) => {
+            eprintln!("flameshot: warning: global hotkeys unavailable: {e}");
+            None
+        }
+    };
+
+    // Background update check at startup (24 h polling in the original;
+    // here: once at startup, plus the tray's manual check).
+    if config.check_for_updates() {
+        let snapshot = config.clone();
+        std::thread::spawn(move || {
+            let logger = AppLogger::with_config(&snapshot);
+            match check_latest_release(RELEASE_REPO) {
+                Ok(Some(rel)) if is_newer_version(env!("CARGO_PKG_VERSION"), &rel.tag) => {
+                    logger.info(&format!("Version {} available: {}", rel.tag, rel.url));
+                }
+                Ok(_) => {}
+                Err(e) => logger.error(&format!("Update check failed: {e}")),
+            }
+        });
+    }
 
     let choices = apps_list::enumerate_apps();
     let mut terminal_by_exec: HashMap<String, bool> = HashMap::new();
@@ -77,10 +117,19 @@ pub fn run_daemon_mode() -> i32 {
             }
             let cfg = outcome_shared.config();
             let req = CaptureRequest::new(CaptureMode::Graphical, 0);
+            // Daemon mode cannot show the upload confirmation dialog
+            // (nested window); require uploadWithoutConfirmation there.
+            let upload_ok = outcome.upload && cfg.upload_without_confirmation();
+            if outcome.upload && !upload_ok {
+                outcome_shared.logger.error(
+                    "Upload skipped in daemon mode: enable uploadWithoutConfirmation to allow it.",
+                );
+            }
             let extra = ExtraTasks {
                 save: outcome.save,
                 copy: outcome.copy,
                 pin: false, // handled as an internal window mode by the daemon app
+                upload: upload_ok,
             };
             let _ = apply_export(
                 &outcome.image,
@@ -91,6 +140,7 @@ pub fn run_daemon_mode() -> i32 {
                 &cfg,
                 &outcome_shared.clipboard,
                 &outcome_shared.logger,
+                cfg.upload_without_confirmation(),
             );
             if outcome.open_app {
                 // The daemon cannot open a second launcher window over the
@@ -131,10 +181,18 @@ pub fn run_daemon_mode() -> i32 {
                     .error(&format!("Cannot launch {exec}: {e}"));
             }
         }),
+        on_check_updates: Arc::new(move || match check_latest_release(RELEASE_REPO) {
+            Ok(Some(rel)) if is_newer_version(env!("CARGO_PKG_VERSION"), &rel.tag) => {
+                format!("New version {} available: {}", rel.tag, rel.url)
+            }
+            Ok(Some(_)) => "You have the latest version".to_string(),
+            Ok(None) => "Update check returned no release information".to_string(),
+            Err(e) => format!("Update check failed: {e}"),
+        }),
         apps,
     };
 
-    match run_daemon(config, tray, hooks) {
+    match run_daemon(config, tray, hotkeys, hooks) {
         Ok(()) => 0,
         Err(e) => {
             eprintln!("flameshot: {e}");

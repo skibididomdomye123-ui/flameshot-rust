@@ -31,6 +31,8 @@ pub struct EditorOutcome {
     pub pin: bool,
     /// User asked to open the capture in another app (Ctrl+O).
     pub open_app: bool,
+    /// User asked to upload the capture (Imgur tool button / shortcut).
+    pub upload: bool,
     /// User cancelled (Esc/Ctrl+Q); `image` is meaningless then.
     pub cancelled: bool,
 }
@@ -48,6 +50,8 @@ pub struct EditorApp {
     pending_text: String,
     text_focused: bool,
     status: String,
+    show_layers: bool,
+    grid_enabled: bool,
     /// True when embedded in the daemon app (no viewport close on finish).
     pub embedded: bool,
     /// Set when the editor has produced its outcome.
@@ -80,6 +84,8 @@ impl EditorApp {
             pending_text: String::new(),
             text_focused: false,
             status,
+            show_layers: false,
+            grid_enabled: false,
             embedded: false,
             finished: false,
             outcome: None,
@@ -88,7 +94,7 @@ impl EditorApp {
     }
 
     // Outcome flags mirror EditorOutcome fields one-to-one.
-    #[allow(clippy::fn_params_excessive_bools)]
+    #[allow(clippy::fn_params_excessive_bools, clippy::too_many_arguments)]
     fn finish(
         &mut self,
         ctx: &egui::Context,
@@ -97,6 +103,7 @@ impl EditorApp {
         pin: bool,
         open_app: bool,
         cancelled: bool,
+        upload: bool,
     ) {
         if self.finished {
             return;
@@ -116,6 +123,7 @@ impl EditorApp {
             copy,
             pin,
             open_app,
+            upload,
             cancelled,
         };
         if let Some(slot) = &self.slot {
@@ -134,7 +142,7 @@ impl EditorApp {
         match action {
             KeyboardAction::SetTool(tool) => match tool {
                 // Original Pin/Size tools act immediately on press.
-                ToolType::Pin => self.finish(ctx, false, false, true, false, false),
+                ToolType::Pin => self.finish(ctx, false, false, true, false, false, false),
                 ToolType::SizeIncrease => {
                     let t = self.state.thickness() + 1;
                     self.state.set_thickness(t);
@@ -151,10 +159,10 @@ impl EditorApp {
             KeyboardAction::Redo => {
                 self.state.redo();
             }
-            KeyboardAction::Copy => self.finish(ctx, false, true, false, false, false),
-            KeyboardAction::Save => self.finish(ctx, true, false, false, false, false),
-            KeyboardAction::Accept => self.finish(ctx, false, false, false, false, false),
-            KeyboardAction::Exit => self.finish(ctx, false, false, false, false, true),
+            KeyboardAction::Copy => self.finish(ctx, false, true, false, false, false, false),
+            KeyboardAction::Save => self.finish(ctx, true, false, false, false, false, false),
+            KeyboardAction::Accept => self.finish(ctx, false, false, false, false, false, false),
+            KeyboardAction::Exit => self.finish(ctx, false, false, false, false, true, false),
             KeyboardAction::CancelSelection => self.state.cancel_selection(),
             KeyboardAction::MoveSelection(dx, dy) => self.state.move_selection(dx, dy),
             KeyboardAction::ResizeSelection(dw, dh) => self.state.resize_selection(dw, dh),
@@ -164,7 +172,7 @@ impl EditorApp {
                 self.state.set_selection(full);
             }
             KeyboardAction::TogglePanel => {
-                self.status = "panel toggle (toolbar is always visible in this shell)".into();
+                self.show_layers = !self.show_layers;
             }
             KeyboardAction::GrabColor => {
                 self.status = "use the colour picker in the toolbar".into();
@@ -172,10 +180,8 @@ impl EditorApp {
             KeyboardAction::DeleteCurrent => {
                 self.state.delete_current();
             }
-            KeyboardAction::OpenApp => self.finish(ctx, false, false, false, true, false),
-            KeyboardAction::Upload => {
-                self.status = "Imgur upload is not available in this build".into();
-            }
+            KeyboardAction::OpenApp => self.finish(ctx, false, false, false, true, false, false),
+            KeyboardAction::Upload => self.finish(ctx, false, false, false, false, false, true),
         }
     }
 
@@ -223,19 +229,29 @@ impl EditorApp {
                 self.state.redo();
             }
             if ui.button("Copy").clicked() {
-                self.finish(ctx, false, true, false, false, false);
+                self.finish(ctx, false, true, false, false, false, false);
             }
             if ui.button("Save").clicked() {
-                self.finish(ctx, true, false, false, false, false);
+                self.finish(ctx, true, false, false, false, false, false);
             }
             if ui.button("Pin").clicked() {
-                self.finish(ctx, false, false, true, false, false);
+                self.finish(ctx, false, false, true, false, false, false);
+            }
+            if ui.button("Upload").clicked() {
+                self.finish(ctx, false, false, false, false, false, true);
+            }
+            if ui.button("Layers").clicked() {
+                self.show_layers = !self.show_layers;
+            }
+            ui.checkbox(&mut self.grid_enabled, "Grid");
+            if let Some(sel) = self.state.selection() {
+                ui.label(format!("{}x{}+{}+{}", sel.width, sel.height, sel.x, sel.y));
             }
             if ui.button("Accept").clicked() {
-                self.finish(ctx, false, false, false, false, false);
+                self.finish(ctx, false, false, false, false, false, false);
             }
             if ui.button("Cancel").clicked() {
-                self.finish(ctx, false, false, false, false, true);
+                self.finish(ctx, false, false, false, false, true, false);
             }
             if !self.status.is_empty() {
                 ui.label(&self.status);
@@ -279,12 +295,47 @@ impl EditorApp {
         // --accept-on-select with a preset/initial selection finishes
         // immediately (original: geometrySettled closes the capture).
         if self.state.should_auto_accept() {
-            self.finish(&ctx, false, false, false, false, false);
+            self.finish(&ctx, false, false, false, false, false, false);
             return;
         }
 
         ui.vertical(|ui| {
             self.toolbar(ui, &ctx);
+
+            if self.show_layers {
+                #[derive(Clone, Copy)]
+                enum LayerAction {
+                    Delete(usize),
+                    Move(usize, i32),
+                }
+                let mut pending: Option<LayerAction> = None;
+                ui.vertical(|ui| {
+                    ui.label("Layers (topmost first):");
+                    for (idx, ann) in self.state.annotations().iter().enumerate().rev() {
+                        ui.horizontal(|ui| {
+                            ui.label(format!("#{} {:?}", idx + 1, ann.tool_type()));
+                            if ui.button("Del").clicked() {
+                                pending = Some(LayerAction::Delete(idx));
+                            }
+                            if ui.button("Up").clicked() {
+                                pending = Some(LayerAction::Move(idx, 1));
+                            }
+                            if ui.button("Down").clicked() {
+                                pending = Some(LayerAction::Move(idx, -1));
+                            }
+                        });
+                    }
+                });
+                match pending {
+                    Some(LayerAction::Delete(i)) => {
+                        self.state.delete_at(i);
+                    }
+                    Some(LayerAction::Move(i, d)) => {
+                        self.state.move_annotation(i, d);
+                    }
+                    None => {}
+                }
+            }
 
             if self.state.pending_text_at.is_some() {
                 ui.horizontal(|ui| {
@@ -311,6 +362,17 @@ impl EditorApp {
             let display_size = egui::vec2(img_w as f32 * scale, img_h as f32 * scale);
             let origin = rect.center() - display_size / 2.0;
             let display_rect = egui::Rect::from_min_size(origin, display_size);
+            let grid_on = self.grid_enabled;
+            let snap = |x: i32, y: i32| {
+                if grid_on {
+                    (
+                        crate::editor::snap_to_grid(x, 10),
+                        crate::editor::snap_to_grid(y, 10),
+                    )
+                } else {
+                    (x, y)
+                }
+            };
 
             // Texture refresh when the rendered image changed.
             let gesture_sig = self.state.gesture_signature();
@@ -370,22 +432,25 @@ impl EditorApp {
             // Pointer gestures -> pure editor.
             if response.drag_started() {
                 if let Some(pos) = response.interact_pointer_pos() {
-                    let (x, y) = to_image(pos, origin, scale, img_w, img_h);
+                    let p = to_image(pos, origin, scale, img_w, img_h);
+                    let (x, y) = snap(p.0, p.1);
                     self.state.pointer_press(x, y);
                 }
             } else if response.dragged() {
                 if let Some(pos) = response.interact_pointer_pos() {
-                    let (x, y) = to_image(pos, origin, scale, img_w, img_h);
+                    let p = to_image(pos, origin, scale, img_w, img_h);
+                    let (x, y) = snap(p.0, p.1);
                     self.state.pointer_move(x, y);
                 }
             } else if response.drag_stopped() {
                 if let Some(pos) = response.interact_pointer_pos() {
-                    let (x, y) = to_image(pos, origin, scale, img_w, img_h);
+                    let p = to_image(pos, origin, scale, img_w, img_h);
+                    let (x, y) = snap(p.0, p.1);
                     self.state.pointer_release(x, y);
                 }
             }
             if self.state.should_auto_accept() {
-                self.finish(&ctx, false, false, false, false, false);
+                self.finish(&ctx, false, false, false, false, false, false);
             }
 
             // In-progress two-point preview shapes.
@@ -419,6 +484,34 @@ impl EditorApp {
                     _ => {
                         ui.painter().line_segment([pa, pb], stroke);
                     }
+                }
+            }
+
+            // Magnifier: zoomed patch of the same texture at the cursor
+            // (original magnifier widget, simplified to a fixed 2x patch).
+            if response.hovered() {
+                if let (Some(pos), Some(texture)) = (response.interact_pointer_pos(), &self.texture)
+                {
+                    let (ix, iy) = to_image(pos, origin, scale, img_w, img_h);
+                    let (u0, v0, u1, v1) = crate::editor::magnifier_uv(ix, iy, 24, img_w, img_h);
+                    let size = egui::vec2(120.0, 120.0);
+                    let min = egui::Pos2::new(
+                        (pos.x + 16.0).clamp(rect.min.x, (rect.max.x - size.x).max(rect.min.x)),
+                        (pos.y + 16.0).clamp(rect.min.y, (rect.max.y - size.y).max(rect.min.y)),
+                    );
+                    let dest = egui::Rect::from_min_size(min, size);
+                    ui.painter().image(
+                        texture.id(),
+                        dest,
+                        egui::Rect::from_min_max(egui::Pos2::new(u0, v0), egui::Pos2::new(u1, v1)),
+                        egui::Color32::WHITE,
+                    );
+                    ui.painter().rect_stroke(
+                        dest,
+                        egui::CornerRadius::ZERO,
+                        egui::Stroke::new(1.0, egui::Color32::WHITE),
+                        egui::StrokeKind::Inside,
+                    );
                 }
             }
         });
@@ -511,6 +604,8 @@ pub fn run_editor(
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Flameshot")
+            .with_decorations(false)
+            .with_fullscreen(true)
             .with_inner_size([980.0, 760.0]),
         ..Default::default()
     };

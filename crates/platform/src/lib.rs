@@ -12,8 +12,12 @@
 pub mod apps;
 pub mod autostart;
 pub mod clipboard;
+pub mod hotkeys;
 pub mod notify;
+pub mod single_instance;
 pub mod tray;
+pub mod updates;
+pub mod upload;
 
 pub use apps::{
     list_desktop_apps, parse_desktop_entry, parse_desktop_entry_with_locale, split_command_line,
@@ -24,8 +28,14 @@ pub use autostart::{
     RUN_VALUE_NAME,
 };
 pub use clipboard::{ArboardClipboard, MemoryClipboard};
+pub use hotkeys::{
+    parse_accelerator, start_hotkeys, AcceleratorSpec, HotkeyCommand, HotkeyListener,
+};
 pub use notify::{macos_notification_args, notify_send_args, CommandNotifier, LogNotifier};
+pub use single_instance::{acquire_instance, acquire_instance_in, InstanceGuard};
 pub use tray::create_tray;
+pub use updates::{check_latest_release, is_newer_version, parse_latest_release, ReleaseInfo};
+pub use upload::{parse_imgur_response, save_upload_to_history, upload_png, ImgurUpload};
 
 use flameshot_pixels::ImageBuffer;
 

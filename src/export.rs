@@ -181,6 +181,8 @@ pub struct ExtraTasks {
     pub copy: bool,
     /// Pin pressed in the editor.
     pub pin: bool,
+    /// Upload pressed in the editor.
+    pub upload: bool,
 }
 
 /// Outcome of [`apply_export`].
@@ -258,8 +260,49 @@ fn save_image_file(path: &str, image: &ImageBuffer, config: &Config, logger: &Ap
     }
 }
 
+/// Upload `image` to Imgur (confirmation must already have been handled
+/// by the caller when `uploadWithoutConfirmation` is false).
+fn do_upload(
+    image: &ImageBuffer,
+    config: &Config,
+    clipboard: &ClipboardHolder,
+    logger: &AppLogger,
+    confirmed: bool,
+) {
+    if !config.upload_without_confirmation() && !confirmed {
+        logger.error("Upload cancelled: confirmation is required (enable uploadWithoutConfirmation to skip).");
+        return;
+    }
+    let png = match image.to_png_bytes() {
+        Ok(p) => p,
+        Err(e) => {
+            logger.error(&format!("Cannot encode screenshot for upload: {e}"));
+            return;
+        }
+    };
+    match flameshot_platform::upload_png(&png, &config.upload_client_secret()) {
+        Ok(upload) => {
+            let max = config.upload_history_max().max(0) as usize;
+            if let Err(e) = flameshot_platform::save_upload_to_history(
+                &config_paths::cache_dir(),
+                image,
+                &upload,
+                "screenshot.png",
+                max,
+            ) {
+                logger.error(&format!("Cannot save upload history: {e}"));
+            }
+            if config.copy_url_after_upload() && clipboard.set_text(&upload.link).is_ok() {
+                logger.info("URL copied to clipboard.");
+            }
+            logger.info(&format!("Image uploaded: {}", upload.link));
+        }
+        Err(e) => logger.error(&format!("Upload failed: {e}")),
+    }
+}
+
 /// Apply export tasks in the original order:
-/// geometry → raw → save → copy → pin (reported) → upload (unsupported).
+/// geometry → raw → save → copy → pin (reported) → upload.
 #[allow(clippy::too_many_arguments)] // mirrors the original exportCapture parameter list
 pub fn apply_export(
     image: &ImageBuffer,
@@ -270,6 +313,7 @@ pub fn apply_export(
     config: &Config,
     clipboard: &ClipboardHolder,
     logger: &AppLogger,
+    upload_confirmed: bool,
 ) -> ExportResult {
     let mut result = ExportResult::default();
     let mut tasks = request.tasks();
@@ -281,6 +325,9 @@ pub fn apply_export(
     }
     if extra.pin {
         tasks |= ExportTask::PIN;
+    }
+    if extra.upload {
+        tasks |= ExportTask::UPLOAD;
     }
 
     if tasks.contains(ExportTask::PRINT_GEOMETRY) && !tasks.contains(ExportTask::PRINT_RAW) {
@@ -339,7 +386,7 @@ pub fn apply_export(
     }
 
     if tasks.contains(ExportTask::UPLOAD) {
-        logger.error("Imgur upload is not available in this build (see docs/PARITY.md).");
+        do_upload(image, config, clipboard, logger, upload_confirmed);
     }
 
     result

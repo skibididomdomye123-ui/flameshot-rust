@@ -432,6 +432,80 @@ pub fn run_launcher_window(apps: Vec<LauncherAppEntry>) -> Result<Option<String>
     }
 }
 
+// ------------------------------------------------- dialogs (native)
+
+/// Native save-file dialog (rfd) seeded from the resolved default path.
+/// Returns the chosen destination, or `None` when cancelled — this is
+/// the original `ShowSaveFileDialog` step of `saveToFilesystemGUI`,
+/// skipped when `savePathFixed` is set (handled by the caller).
+#[must_use]
+pub fn run_save_dialog(initial: &std::path::Path) -> Option<std::path::PathBuf> {
+    let mut dialog = rfd::FileDialog::new();
+    if let Some(parent) = initial.parent() {
+        dialog = dialog.set_directory(parent);
+    }
+    if let Some(name) = initial.file_name() {
+        dialog = dialog.set_file_name(name.to_string_lossy().into_owned());
+    }
+    dialog.save_file()
+}
+
+/// Confirmation window state (used before Imgur uploads).
+pub struct ConfirmApp {
+    message: String,
+    slot: Option<Arc<Mutex<bool>>>,
+}
+
+impl eframe::App for ConfirmApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        ui.vertical(|ui| {
+            ui.label(&self.message);
+            ui.horizontal(|ui| {
+                if ui.button("Yes").clicked() {
+                    if let Some(slot) = &self.slot {
+                        if let Ok(mut g) = slot.lock() {
+                            *g = true;
+                        }
+                    }
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                if ui.button("No").clicked() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            });
+        });
+    }
+}
+
+/// Ask the user a yes/no question in its own window (blocks).
+#[must_use]
+pub fn run_confirm_window(message: &str) -> bool {
+    let slot = Arc::new(Mutex::new(false));
+    let slot_clone = Arc::clone(&slot);
+    let message = message.to_string();
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("Flameshot")
+            .with_inner_size([420.0, 160.0]),
+        ..Default::default()
+    };
+    let result = eframe::run_native(
+        "Flameshot",
+        options,
+        Box::new(move |_cc| {
+            Ok(Box::new(ConfirmApp {
+                message: message.clone(),
+                slot: Some(slot_clone),
+            }) as Box<dyn eframe::App>)
+        }),
+    );
+    match result {
+        Ok(()) => slot.lock().is_ok_and(|g| *g),
+        Err(_) => false,
+    }
+}
+
 // ---------------------------------------------------------------- info
 
 /// Simple info window (mirrors `InfoWindow`'s role).

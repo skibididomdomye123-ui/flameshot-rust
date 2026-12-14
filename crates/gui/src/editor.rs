@@ -34,6 +34,32 @@ pub fn map_pointer(
     )
 }
 
+/// Snap a coordinate to the nearest grid multiple (original grid mode).
+#[must_use]
+pub fn snap_to_grid(value: i32, grid: i32) -> i32 {
+    if grid <= 1 {
+        return value;
+    }
+    (value + grid / 2).div_euclid(grid).saturating_mul(grid)
+}
+
+/// UV rectangle (u0, v0, u1, v1) of the magnifier window centred at
+/// image pixel `(cx, cy)` with half-size `half`, clamped to the image.
+#[must_use]
+pub fn magnifier_uv(cx: i32, cy: i32, half: i32, width: u32, height: u32) -> (f32, f32, f32, f32) {
+    let (w, h) = (width.max(1) as i32, height.max(1) as i32);
+    let x0 = (cx - half).clamp(0, w);
+    let y0 = (cy - half).clamp(0, h);
+    let x1 = (cx + half).clamp(0, w);
+    let y1 = (cy + half).clamp(0, h);
+    (
+        x0 as f32 / w as f32,
+        y0 as f32 / h as f32,
+        x1 as f32 / w as f32,
+        y1 as f32 / h as f32,
+    )
+}
+
 /// In-progress pointer gesture.
 #[derive(Debug, Clone)]
 enum Gesture {
@@ -51,6 +77,8 @@ enum Gesture {
     },
     /// Dragging an existing selection by its grab offset.
     MoveSelection { dx: i32, dy: i32 },
+    /// Dragging an existing annotation object.
+    MoveAnnotation { index: usize, last: (i32, i32) },
 }
 
 /// Editor state over one captured screenshot.
@@ -68,6 +96,7 @@ pub struct EditorState {
     font_size: i32,
     undo_limit: i32,
     accept_on_select: bool,
+    selected_annotation: Option<usize>,
     circle_count_next: u32,
     gesture: Option<Gesture>,
     /// Position at which a text annotation is being composed, if any.
@@ -95,6 +124,7 @@ impl EditorState {
             font_size: config.draw_font_size(),
             undo_limit: config.undo_limit(),
             accept_on_select: false,
+            selected_annotation: None,
             circle_count_next: 1,
             gesture: None,
             pending_text_at: None,
@@ -199,6 +229,15 @@ impl EditorState {
             }
             return;
         }
+        if self.active_tool == ToolType::Selection {
+            if let Some(index) = self.select_at(x, y) {
+                self.gesture = Some(Gesture::MoveAnnotation {
+                    index,
+                    last: (x, y),
+                });
+                return;
+            }
+        }
         match self.active_tool.kind() {
             flameshot_core::ToolKind::Path => {
                 self.gesture = Some(Gesture::Path {
@@ -238,6 +277,17 @@ impl EditorState {
 
     /// Pointer moved (during a gesture).
     pub fn pointer_move(&mut self, x: i32, y: i32) {
+        if let Some(Gesture::MoveAnnotation { index, last }) = self.gesture {
+            let (dx, dy) = (x - last.0, y - last.1);
+            if let Some(annotation) = self.annotations.get_mut(index) {
+                annotation.translate(dx, dy);
+            }
+            self.gesture = Some(Gesture::MoveAnnotation {
+                index,
+                last: (x, y),
+            });
+            return;
+        }
         if let Some(Gesture::MoveSelection { dx, dy }) = self.gesture {
             if let Some(sel) = &mut self.selection {
                 sel.x = x - dx;
@@ -254,8 +304,8 @@ impl EditorState {
             Some(Gesture::TwoPoint { current, .. } | Gesture::DragSelection { current, .. }) => {
                 *current = (x, y);
             }
-            // Handled by the MoveSelection pre-check above.
-            Some(Gesture::MoveSelection { .. }) | None => {}
+            // Handled by the pre-checks above.
+            Some(Gesture::MoveSelection { .. } | Gesture::MoveAnnotation { .. }) | None => {}
         }
     }
 
@@ -277,7 +327,7 @@ impl EditorState {
                     self.selection = Some(region);
                 }
             }
-            Gesture::MoveSelection { .. } => {}
+            Gesture::MoveSelection { .. } | Gesture::MoveAnnotation { .. } => {}
             Gesture::Path { mut points } => {
                 if points.last() != Some(&(x, y)) {
                     points.push((x, y));
@@ -402,9 +452,68 @@ impl EditorState {
         }
     }
 
-    /// Delete the most recent annotation (original Delete-key behaviour
-    /// for the currently selected object; simplified to last object).
+    /// Index of the currently selected annotation object, if any.
+    #[must_use]
+    pub fn selected_annotation(&self) -> Option<usize> {
+        self.selected_annotation
+    }
+
+    /// Select the topmost annotation containing image point `(x, y)`.
+    pub fn select_at(&mut self, x: i32, y: i32) -> Option<usize> {
+        let found = self
+            .annotations
+            .iter()
+            .rposition(|a| a.bounding_region().contains(x, y));
+        self.selected_annotation = found;
+        found
+    }
+
+    /// Delete the annotation at `index` (layers panel). Selection
+    /// indices are adjusted to stay valid.
+    pub fn delete_at(&mut self, index: usize) -> bool {
+        if index >= self.annotations.len() {
+            return false;
+        }
+        self.annotations.remove(index);
+        self.redo_stack.clear();
+        match self.selected_annotation {
+            Some(sel) if sel == index => self.selected_annotation = None,
+            Some(sel) if sel > index => self.selected_annotation = Some(sel - 1),
+            _ => {}
+        }
+        true
+    }
+
+    /// Move an annotation within the layer order by `delta` positions
+    /// (-1 = towards background, +1 = towards foreground).
+    pub fn move_annotation(&mut self, index: usize, delta: i32) -> bool {
+        if index >= self.annotations.len() || delta == 0 {
+            return false;
+        }
+        let target = index as i32 + delta;
+        if target < 0 || target as usize >= self.annotations.len() {
+            return false;
+        }
+        self.annotations.swap(index, target as usize);
+        if let Some(sel) = self.selected_annotation {
+            if sel == index {
+                self.selected_annotation = Some(target as usize);
+            } else if sel == target as usize {
+                self.selected_annotation = Some(index);
+            }
+        }
+        true
+    }
+
+    /// Delete the selected annotation, or the most recent one when
+    /// nothing is selected (original Delete-key behaviour, simplified).
     pub fn delete_current(&mut self) -> bool {
+        if let Some(sel) = self.selected_annotation {
+            if sel < self.annotations.len() {
+                return self.delete_at(sel);
+            }
+            self.selected_annotation = None;
+        }
         self.annotations.pop().is_some()
     }
 
@@ -460,6 +569,7 @@ impl EditorState {
                 Some((usize::MAX, *current))
             }
             Some(Gesture::MoveSelection { .. }) => Some((usize::MAX, (0, 0))),
+            Some(Gesture::MoveAnnotation { last, .. }) => Some((usize::MAX, *last)),
             None => None,
         }
     }

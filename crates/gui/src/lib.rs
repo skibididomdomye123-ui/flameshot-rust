@@ -21,8 +21,10 @@ pub use app::{run_editor, EditorApp, EditorOutcome};
 pub use daemon::{
     capture_allowed, outcome_disposition, run_daemon, DaemonHooks, OutcomeDisposition,
 };
-pub use editor::{action_for_pressed, map_pointer, EditorState, KeyboardAction};
+pub use editor::{
+    action_for_pressed, magnifier_uv, map_pointer, snap_to_grid, EditorState, KeyboardAction,
+};
 pub use windows::{
-    run_config_window, run_info_window, run_launcher_window, run_pin_window, ConfigApp, InfoApp,
-    LauncherApp, LauncherAppEntry, PinApp,
+    run_config_window, run_confirm_window, run_info_window, run_launcher_window, run_pin_window,
+    run_save_dialog, ConfigApp, InfoApp, LauncherApp, LauncherAppEntry, PinApp,
 };

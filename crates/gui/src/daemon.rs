@@ -28,6 +28,8 @@ pub struct DaemonHooks {
     pub on_config: Arc<dyn Fn(Config) + Send + Sync>,
     /// Called with the exec string chosen in the launcher.
     pub on_launcher: Arc<dyn Fn(String) + Send + Sync>,
+    /// Manual update check (tray menu); returns the user-facing message.
+    pub on_check_updates: Arc<dyn Fn() -> String + Send + Sync>,
     /// Launcher entries shown from the tray.
     pub apps: Vec<LauncherAppEntry>,
 }
@@ -44,6 +46,7 @@ enum Mode {
 /// Hidden daemon app.
 pub struct DaemonApp {
     tray: Option<Box<dyn TrayService>>,
+    hotkeys: Option<flameshot_platform::HotkeyListener>,
     mode: Mode,
     hooks: Arc<DaemonHooks>,
     config: Config,
@@ -85,7 +88,16 @@ impl DaemonApp {
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
     }
 
+    fn show_editor(ctx: &egui::Context) {
+        // Closest to the original fullscreen overlay editor.
+        ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+    }
+
     fn hide(ctx: &egui::Context) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
     }
 
@@ -110,7 +122,7 @@ impl DaemonApp {
                         let mut app = EditorApp::new(image, self.config.clone(), None);
                         app.embedded = true;
                         self.mode = Mode::Editing(Box::new(app));
-                        Self::show(ctx);
+                        Self::show_editor(ctx);
                     }
                     Err(e) => {
                         if let Some(tray) = &self.tray {
@@ -138,11 +150,9 @@ impl DaemonApp {
                 Self::show(ctx);
             }
             TrayCommand::CheckUpdates => {
+                let message = (self.hooks.on_check_updates)();
                 if let Some(tray) = &self.tray {
-                    let _ = tray.show_message(
-                        "Flameshot",
-                        "Update checks are not available in this build (see PARITY.md).",
-                    );
+                    let _ = tray.show_message("Flameshot", &message);
                 }
             }
             TrayCommand::Quit => {
@@ -171,6 +181,14 @@ impl eframe::App for DaemonApp {
             .unwrap_or_default();
         for command in commands {
             self.handle_tray_command(ctx, command);
+        }
+        let hotkey_captures = self
+            .hotkeys
+            .as_ref()
+            .map(flameshot_platform::HotkeyListener::poll)
+            .unwrap_or_default();
+        for _cmd in hotkey_captures {
+            self.handle_tray_command(ctx, TrayCommand::Capture);
         }
         if matches!(self.mode, Mode::Tray) {
             ctx.request_repaint_after(Duration::from_millis(120));
@@ -204,6 +222,8 @@ impl eframe::App for DaemonApp {
                                         let mut pin = PinApp::new(image);
                                         pin.set_embedded(true);
                                         self.mode = Mode::Pin(Box::new(pin));
+                                        // Restore windowed chrome, then show pin.
+                                        Self::hide(ui.ctx());
                                         Self::show(ui.ctx());
                                         return;
                                     }
@@ -265,6 +285,7 @@ impl eframe::App for DaemonApp {
 pub fn run_daemon(
     config: Config,
     tray: Option<Box<dyn TrayService>>,
+    hotkeys: Option<flameshot_platform::HotkeyListener>,
     hooks: DaemonHooks,
 ) -> Result<(), String> {
     let hooks = Arc::new(hooks);
@@ -281,6 +302,7 @@ pub fn run_daemon(
         Box::new(move |_cc| {
             Ok(Box::new(DaemonApp {
                 tray,
+                hotkeys,
                 mode: Mode::Tray,
                 hooks: Arc::clone(&hooks),
                 config,

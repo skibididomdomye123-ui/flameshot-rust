@@ -10,6 +10,7 @@ fn outcome(pin: bool, cancelled: bool) -> EditorOutcome {
         copy: false,
         pin,
         open_app: false,
+        upload: false,
         cancelled,
     }
 }

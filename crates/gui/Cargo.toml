@@ -12,6 +12,7 @@ flameshot-pixels = { path = "../pixels" }
 flameshot-platform = { path = "../platform" }
 eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
 egui = "0.38"
+rfd = "0.17"
 
 [lints]
 workspace = true

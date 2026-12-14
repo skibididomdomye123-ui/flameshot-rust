@@ -9,6 +9,20 @@ modular Cargo workspace. Anything that is only partial or unsupported is
 listed honestly in [`docs/PARITY.md`](docs/PARITY.md); read that before
 assuming feature parity.
 
+## Download a prebuilt build
+
+Prebuilt packages are attached to each
+[GitHub release](https://github.com/skibididomdomye123-ui/flameshot-rust/releases):
+
+- `flameshot-<version>-windows-x64.zip` — unzip anywhere; run
+  `flameshot.exe` (daemon/tray) or `flameshot-cli.exe` from a terminal.
+  On Windows the config is portable: `flameshot.ini` next to the exe.
+- `flameshot-<version>-linux-x64.tar.gz` — unpack, put the directory
+  (or its binaries) on your `PATH`; `flameshot.desktop` is the sample
+  desktop entry.
+- `flameshot-<version>-macos-arm64.zip` — `Flameshot.app`; move it to
+  `/Applications` (unsigned build: right-click → Open on first launch).
+
 ## Build and run
 
 Requires a stable Rust toolchain (developed against rustc 1.100; the

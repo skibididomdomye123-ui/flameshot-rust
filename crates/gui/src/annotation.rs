@@ -195,6 +195,33 @@ impl Annotation {
         }
     }
 
+    /// Shift the whole annotation by `(dx, dy)` pixels.
+    pub fn translate(&mut self, dx: i32, dy: i32) {
+        match self {
+            Self::Pencil { points, .. } => {
+                for p in points.iter_mut() {
+                    p.0 += dx;
+                    p.1 += dy;
+                }
+            }
+            Self::Line { a, b, .. } | Self::Arrow { a, b, .. } | Self::Marker { a, b, .. } => {
+                a.0 += dx;
+                a.1 += dy;
+                b.0 += dx;
+                b.1 += dy;
+            }
+            Self::Rectangle { x, y, .. }
+            | Self::Ellipse { x, y, .. }
+            | Self::Pixelate { x, y, .. }
+            | Self::Invert { x, y, .. }
+            | Self::CircleCount { x, y, .. }
+            | Self::Text { x, y, .. } => {
+                *x += dx;
+                *y += dy;
+            }
+        }
+    }
+
     /// Rasterise onto `img` in place.
     pub fn render(&self, img: &mut ImageBuffer) {
         match self {

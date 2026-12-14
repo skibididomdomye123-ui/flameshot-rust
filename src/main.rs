@@ -14,14 +14,14 @@ mod config_paths;
 mod daemon_wiring;
 mod export;
 
-use export::{apply_export, AppLogger, ClipboardHolder, ExtraTasks};
+use export::{apply_export, resolve_save_path, AppLogger, ClipboardHolder, ExtraTasks};
 use flameshot_capture::{bounds as monitor_bounds, system_capture, ScreenCapture};
 use flameshot_core::{
     os_args_to_strings, parse_args, request_from_command, CaptureMode, CaptureRequest, CliCommand,
     Config, ExportTask, Region,
 };
 use flameshot_pixels::ImageBuffer;
-use flameshot_platform::{Autostart, PlatformAutostart};
+use flameshot_platform::{acquire_instance, Autostart, PlatformAutostart};
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -352,6 +352,7 @@ fn run_capture(
                 config,
                 clipboard,
                 logger,
+                false,
             );
             finish_with_pin(result, logger)
         }
@@ -409,6 +410,7 @@ fn run_capture(
                 config,
                 clipboard,
                 logger,
+                false,
             );
             finish_with_pin(result, logger)
         }
@@ -437,6 +439,19 @@ fn run_gui_capture(
     clipboard: &ClipboardHolder,
     logger: &AppLogger,
 ) -> i32 {
+    // Single-instance GUI guard (original QSharedMemory mutex), unless
+    // the user opted into multiple GUI instances.
+    let _instance_guard = if !config.allow_multiple_gui_instances() {
+        match acquire_instance("gui") {
+            Ok(g) => Some(g),
+            Err(e) => {
+                logger.error(&e);
+                return E_GENERAL;
+            }
+        }
+    } else {
+        None
+    };
     let (image, map) = match gui_capture_image(request, capturer) {
         Ok(pair) => pair,
         Err(e) => {
@@ -500,21 +515,50 @@ fn run_gui_capture(
         save: outcome.save,
         copy: outcome.copy,
         pin: outcome.pin,
+        upload: outcome.upload,
     };
-    if !request.has_any_output() && !extra.save && !extra.copy && !extra.pin {
+    if !request.has_any_output() && !extra.save && !extra.copy && !extra.pin && !extra.upload {
         extra.save = true;
+    }
+
+    // Upload confirmation (original ImgUploadDialog gate).
+    let mut upload_confirmed = config.upload_without_confirmation();
+    if extra.upload && !upload_confirmed {
+        if flameshot_gui::run_confirm_window("Upload this screenshot to Imgur?") {
+            upload_confirmed = true;
+        } else {
+            extra.upload = false;
+        }
+    }
+
+    // Native save dialog when saving without a fixed path/destination
+    // (original saveToFilesystemGUI behaviour).
+    let mut effective = request.clone();
+    let wants_save = effective.tasks().contains(ExportTask::SAVE) || extra.save;
+    if wants_save && effective.save_path().is_none() && !config.save_path_fixed() {
+        let initial = resolve_save_path(None, config);
+        match flameshot_gui::run_save_dialog(std::path::Path::new(&initial)) {
+            Some(chosen) => {
+                effective.add_save_task(Some(chosen.to_string_lossy().into_owned()));
+            }
+            None => {
+                effective.remove_task(ExportTask::SAVE);
+                extra.save = false;
+            }
+        }
     }
 
     let logical_selection = map.image_to_logical(outcome.selection);
     let result = apply_export(
         &outcome.image,
         logical_selection,
-        request,
+        &effective,
         extra,
         true,
         config,
         clipboard,
         logger,
+        upload_confirmed,
     );
 
     if outcome.open_app {

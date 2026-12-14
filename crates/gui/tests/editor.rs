@@ -304,6 +304,75 @@ fn circle_drag_creates_inscribed_ellipse() {
 }
 
 #[test]
+fn selected_annotation_moves_and_deletes() {
+    let mut e = editor();
+    e.set_selection(Region {
+        x: 0,
+        y: 0,
+        width: 100,
+        height: 80,
+    });
+    e.set_tool(ToolType::Rectangle);
+    e.pointer_press(10, 10);
+    e.pointer_release(30, 30);
+    assert_eq!(e.annotations().len(), 1);
+    // Clicking inside the rectangle with the Selection tool selects and
+    // drags the object itself (original object-selection behaviour).
+    e.set_tool(ToolType::Selection);
+    e.pointer_press(20, 20);
+    assert_eq!(e.selected_annotation(), Some(0));
+    e.pointer_move(35, 30);
+    e.pointer_release(35, 30);
+    assert_eq!(
+        e.annotations()[0].bounding_region(),
+        Region {
+            x: 25,
+            y: 20,
+            width: 20,
+            height: 20
+        }
+    );
+    assert!(e.delete_current());
+    assert_eq!(e.annotations().len(), 0);
+}
+
+#[test]
+fn layers_delete_at_and_reorder() {
+    let mut e = editor();
+    e.set_tool(ToolType::Pencil);
+    e.pointer_press(5, 5);
+    e.pointer_release(5, 5);
+    e.pointer_press(50, 50);
+    e.pointer_release(50, 50);
+    assert_eq!(e.annotations().len(), 2);
+    assert!(e.move_annotation(0, 1));
+    // After swap, index 0 is the second drawn pencil (x=50).
+    match &e.annotations()[0] {
+        flameshot_gui::Annotation::Pencil { points, .. } => assert_eq!(points[0], (50, 50)),
+        other => panic!("expected Pencil, got {other:?}"),
+    }
+    assert!(!e.move_annotation(0, -1));
+    assert!(e.delete_at(0));
+    assert_eq!(e.annotations().len(), 1);
+    assert!(!e.delete_at(5));
+}
+
+#[test]
+fn snap_and_magnifier_helpers() {
+    use flameshot_gui::{magnifier_uv, snap_to_grid};
+    assert_eq!(snap_to_grid(24, 10), 20);
+    assert_eq!(snap_to_grid(25, 10), 30);
+    assert_eq!(snap_to_grid(-3, 10), 0);
+    assert_eq!(snap_to_grid(7, 1), 7);
+    // Centre near the corner clamps the UV window into the image.
+    assert_eq!(magnifier_uv(5, 5, 25, 100, 80), (0.0, 0.0, 0.3, 0.375));
+    assert_eq!(
+        magnifier_uv(50, 40, 25, 100, 80),
+        (0.25, 0.1875, 0.75, 0.8125)
+    );
+}
+
+#[test]
 fn text_annotation_added_via_api() {
     let mut e = editor();
     e.add_text(5, 5, "HELLO");

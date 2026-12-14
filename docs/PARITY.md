@@ -6,7 +6,7 @@ with documented differences. **Unsupported** = not implemented in this
 build; the binary logs/errors rather than silently pretending.
 
 Verification baseline for this document: `cargo test --workspace`
-(114 tests), `cargo clippy --workspace --all-targets` (0 warnings),
+(122 tests), `cargo clippy --workspace --all-targets` (0 warnings),
 `cargo fmt` applied, plus live smoke runs of the built binary:
 `--help`, `--version`, `config --check`, `config --filename`,
 `full --raw` (real 1920x1200 PNG from the current desktop),
@@ -18,13 +18,14 @@ Verification baseline for this document: `cargo test --workspace`
 |---|---|---|
 | `full` (all monitors), `screen -n N` | Implemented | Live smoke on Windows via `xcap`; monitor geometry/scale from the backend |
 | Screen under cursor (`screen` without `-n`, `captureActiveMonitor`) | Partial | Falls back to the **primary** monitor: `xcap` exposes no cursor-position query, and the `captureActiveMonitor` config key has no consumer in this build |
-| `gui` interactive capture with region selection | Partial | Windowed egui editor over a captured image instead of the fullscreen transparent overlay. Selection drag/resize/move semantics are the pure `EditorState` (unit-tested); live overlay interaction is not automated |
+| `gui` interactive capture with region selection | Partial | Fullscreen undecorated egui editor over a **pre-captured** image instead of a transparent overlay over the live desktop (standalone and daemon modes). Selection drag/resize/move semantics are the pure `EditorState` (unit-tested); live pointer interaction is not automated |
+| `--accept-on-select` | Implemented | Editor finishes as soon as a selection exists (preset `--region` finishes on the first frame), tested in the pure layer |
 | `--delay`, `--region WxH+X+Y`, `--region all`, `screen --region screen<N>` rejection, `--last-region` (cache file, QRect stream layout read best-effort) | Implemented | Core unit tests; live delay path is a plain sleep (same observable effect) |
 | Monitor picker UI for multi-monitor `screen` without `-n` | Partial | Falls back to backend "current" (primary) monitor; the original shows preview thumbnails and crops from a full-desktop pixmap |
 | Linux capture through freedesktop portal `org.freedesktop.portal.Screenshot` (15 s timeout, parent-window handle) | Unsupported (different path) | Linux/macOS compile paths are cfg-gated and were **not** built on this Windows host. `xcap` provides its own X11/Wayland internals; on GNOME Wayland without `wlr-screencopy` capture will likely **fail outright** where the original's portal path works — this is the largest known Linux gap |
 | Legacy X11 capture toggle (`useX11LegacyScreenshot`) | Partial | Key is parsed/validated; the xcap backend has no separate legacy switch |
 | Explicit save destination rules (`-p` dir vs file, suffix rules, `_NUM` de-duplication, pattern names) | Implemented | `proper_screenshot_path` unit tests mirror `FileNameHandler`; live `full -p`/`screen -p` smoke |
-| Save encoders | Implemented | PNG/JPEG/BMP/GIF/WebP/TIFF/PNM via the `image` crate (magic-byte tests); unknown extensions fall back to PNG bytes. No save **dialog**: `savePathFixed=false` still writes pattern names into the configured/Pictures directory (original shows a file dialog) |
+| Save encoders | Implemented | PNG/JPEG/BMP/GIF/WebP/TIFF/PNM via the `image` crate (magic-byte tests); unknown extensions fall back to PNG bytes. Native save dialog (`rfd`) is shown in the CLI gui flow when no fixed path is configured (skipped in daemon mode, which writes the configured directory) |
 | `--raw` PNG to stdout, `--print-geometry` | Implemented | Live smoke: stdout carries only PNG bytes (magic bytes verified) |
 
 ## Annotation and image editing
@@ -35,7 +36,7 @@ Verification baseline for this document: `cargo test --workspace`
 | Text tool | Partial | Built-in 3x5 ASCII bitmap font (lowercase folds to uppercase). No system fonts, no `fontFamily`, no Unicode/complex scripts |
 | Undo/redo stacks | Implemented | Pure editor tests (annotation-level; original is object-command based — same observable result for add/remove) |
 | Move/resize/symmetric-resize selection by keyboard (1px / Shift / Ctrl+Shift) | Implemented | Pure editor tests |
-| Magnifier, colour wheel, layers panel, grid snapping, XYWH overlay, object-selection editing (dragging existing shapes) | Unsupported in the egui shell | The pure state machine supports move/resize of the *selection*; per-object editing handles are not in this UI |
+| Magnifier, layers panel, grid snapping, XYWH readout, object selection/move/delete/reorder | Implemented (simplified) | Magnifier is a fixed 2x patch at the cursor; layers panel can delete/reorder objects; grid snap is 10px; existing objects can be selected by clicking, dragged, and deleted. Per-object **reshape handles** and the colour wheel remain unsupported (toolbar colour picker instead) |
 | Pin to screen | Partial | Pin window exists (standalone subprocess for CLI, internal mode in daemon). No zoom/antialiasing controls parity |
 
 ## Clipboard, tray, daemon, shortcuts
@@ -46,11 +47,11 @@ Verification baseline for this document: `cargo test --workspace`
 | Clipboard ownership after CLI exit | Partial | Windows: OS holds the data. Linux/X11: only daemon-originated copies survive (the daemon holds an `arboard` handle for its lifetime); a short-lived `flameshot full -c` on Linux/X11 without a clipboard manager **loses the selection when the process exits** — there is no D-Bus handoff to the daemon in this build. GNOME fetch-handshake workaround (`saveToClipboardGnomeWorkaround`) not ported |
 | Tray icon + menu (Capture, Launcher, Configure, Info, Quit), left-click capture | Implemented on Windows; compile-only elsewhere | `tray-icon` created live in tests and daemon smoke. Linux tray is stubbed `Unsupported` in this build (would need GTK/AppIndicator system libs) — the daemon then exits with an error |
 | Tray "Capture on screen ▸" submenu | Unsupported | Menu has no per-monitor submenu; a `CaptureOnScreen` command (never emitted by this tray) now shows an explanatory tray message instead of silently capturing the wrong screen |
-| Global hotkeys (`TAKE_SCREENSHOT` config binding, Windows forced PrtSc `VK_SNAPSHOT`, Snipping-Tool registry suppression) | Unsupported | Bindings are parsed/defaulted and shown in config, but no global hotkey is registered in this build on any platform. On Linux this matches the original (DE-assigned); on Windows/macOS it is a real gap |
-| Single-instance enforcement (`KDSingleApplication`, GUI `QSharedMemory` mutex) | Unsupported | Multiple daemons/GUIs can run concurrently in this build |
+| Global hotkeys (`TAKE_SCREENSHOT` config binding, Windows forced PrtSc `VK_SNAPSHOT`) | Implemented on Windows/macOS/X11 | Registered via the `global-hotkey` crate by the daemon (forced PrintScreen on Windows like the original `GlobalShortcutFilter`, plus the configured shortcut). Linux Wayland has no backend in that crate. Snipping-Tool registry suppression (`ignorePrntScrForcesSnipping`) is recognised in config but its registry side-effect is not ported |
+| Single-instance enforcement (`KDSingleApplication`, GUI `QSharedMemory` mutex) | Implemented (PID lock files) | Daemon and GUI locks in the temp dir with stale-PID reclamation; GUI lock honours `allowMultipleGuiInstances` |
 | D-Bus service `org.flameshot.Flameshot` for external scripts | Unsupported | Internal pinning uses a `--pin-stdin` subprocess instead of daemon hosting; external D-Bus callers get nothing |
-| Update checker (GitHub Releases API) | Unsupported | No TLS HTTP client dependency; tray "Check for Updates" explains this. `checkForUpdates` key is honoured by the config window only |
-| Imgur upload (`ENABLE_IMGUR`, `Return` key, upload history window) | Unsupported | No HTTP client; the `UPLOAD` task and keyboard action log an explicit error. History naming logic is implemented and tested in core for parity |
+| Update checker (GitHub Releases API) | Implemented | `ureq`+rustls check at daemon startup (when `checkForUpdates` is on) and on tray "Check for Updates" (manual check always runs, like the original). Daily re-polling while the daemon lives is not implemented (startup + manual only) |
+| Imgur upload (`ENABLE_IMGUR`) | Implemented | Editor Upload button / `TYPE_IMAGEUPLOADER` shortcut uploads PNG via multipart with the configured Client-ID; CLI flow asks for confirmation unless `uploadWithoutConfirmation` (daemon mode requires that setting — it cannot show the dialog nested in its loop). URL copy and history thumbnails (trimmed to `uploadHistoryMax`) are saved. The separate upload-history **window** is not ported |
 | Desktop notifications | Partial | Linux `notify-send` / macOS `osascript` spawn (cfg-gated, untested on this host); Windows tray balloons are not exposed by `tray-icon`, so messages go to the recorded log notifier + tooltip |
 
 ## Configuration

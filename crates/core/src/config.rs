@@ -460,6 +460,16 @@ impl Config {
     pub fn save_last_region(&self) -> bool {
         self.bool_value("saveLastRegion")
     }
+    /// Whether to copy the image URL to the clipboard after an upload.
+    #[must_use]
+    pub fn copy_url_after_upload(&self) -> bool {
+        self.bool_value("copyURLAfterUpload")
+    }
+    /// Whether uploads proceed without a confirmation prompt.
+    #[must_use]
+    pub fn upload_without_confirmation(&self) -> bool {
+        self.bool_value("uploadWithoutConfirmation")
+    }
     /// Whether the save path is fixed (no save dialog in the original GUI).
     #[must_use]
     pub fn save_path_fixed(&self) -> bool {
