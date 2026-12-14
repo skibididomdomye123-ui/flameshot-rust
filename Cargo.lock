@@ -952,7 +952,7 @@ checksum = "5905ec755cc8386d7928353e4d356d2be3e89e81e5ca01fe630a1ca4d08dc175"
 
 [[package]]
 name = "flameshot"
-version = "15.0.0"
+version = "15.0.1"
 dependencies = [
  "flameshot-capture",
  "flameshot-core",
@@ -963,7 +963,7 @@ dependencies = [
 
 [[package]]
 name = "flameshot-capture"
-version = "15.0.0"
+version = "15.0.1"
 dependencies = [
  "flameshot-core",
  "flameshot-pixels",
@@ -973,11 +973,11 @@ dependencies = [
 
 [[package]]
 name = "flameshot-core"
-version = "15.0.0"
+version = "15.0.1"
 
 [[package]]
 name = "flameshot-gui"
-version = "15.0.0"
+version = "15.0.1"
 dependencies = [
  "eframe",
  "egui",
@@ -989,7 +989,7 @@ dependencies = [
 
 [[package]]
 name = "flameshot-pixels"
-version = "15.0.0"
+version = "15.0.1"
 dependencies = [
  "flameshot-core",
  "image",
@@ -997,7 +997,7 @@ dependencies = [
 
 [[package]]
 name = "flameshot-platform"
-version = "15.0.0"
+version = "15.0.1"
 dependencies = [
  "arboard",
  "flameshot-core",

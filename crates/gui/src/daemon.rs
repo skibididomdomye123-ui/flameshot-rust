@@ -191,6 +191,13 @@ impl eframe::App for DaemonApp {
             self.handle_tray_command(ctx, TrayCommand::Capture);
         }
         if matches!(self.mode, Mode::Tray) {
+            // eframe's glow integration calls window.set_visible(true)
+            // after the first rendered frame, which defeats the initial
+            // with_visible(false) as soon as our repaint polling makes
+            // the hidden viewport render once — leaving an empty black
+            // daemon window on screen. Re-assert hidden every cycle;
+            // after the first frame eframe no longer forces it visible.
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             ctx.request_repaint_after(Duration::from_millis(120));
         }
     }
