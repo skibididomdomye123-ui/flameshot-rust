@@ -32,7 +32,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwayland-dev libxkbcommon-dev libx11-dev libgl-dev libegl-dev libgtk-3-dev pkg-config
+          sudo apt-get install -y libwayland-dev libxkbcommon-dev libx11-dev libgl-dev libegl-dev libgtk-3-dev libpipewire-0.3-dev libspa-0.2-dev pkg-config
 
       - name: Resolve version
         shell: bash
