@@ -14,5 +14,10 @@ eframe = { version = "0.38", default-features = false, features = ["glow", "defa
 egui = "0.38"
 rfd = "0.17"
 
+# winit needs an explicit display-server backend on Linux (the default
+# eframe feature set normally enables these; we disabled defaults).
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { version = "0.38", default-features = false, features = ["x11", "wayland"] }
+
 [lints]
 workspace = true
