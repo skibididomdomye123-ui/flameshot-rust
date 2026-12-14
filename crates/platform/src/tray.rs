@@ -9,6 +9,8 @@
 //! `docs/PARITY.md`. Tray balloon notifications are not exposed by the
 //! crate; [`TrayService::show_message`] updates the tooltip instead.
 
+// TrayCommand is only used by the Windows/macOS real-tray impl below.
+#[allow(unused_imports)]
 use crate::{PlatformError, TrayCommand, TrayService};
 
 /// Build the platform tray icon with the standard menu.
